@@ -93,8 +93,9 @@ def sanitise_filename(name: str) -> str:
 class WebhookDispatcher:
     """Coalesces bursts of events, then POSTs one JSON webhook."""
 
-    def __init__(self, url: str, debounce_seconds: float):
+    def __init__(self, url: str, debounce_seconds: float, headers: dict | None = None):
         self.url = url
+        self.headers = headers or {}
         self.debounce = max(0.0, float(debounce_seconds))
         self._lock = threading.Lock()
         self._pending: list[dict] = []
@@ -144,7 +145,7 @@ class WebhookDispatcher:
         body = json.dumps(payload).encode()
         req = urllib.request.Request(
             self.url, data=body, method="POST",
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **self.headers},
         )
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
@@ -167,14 +168,25 @@ class Bridge:
                 "missing credentials."
             )
         webhook_url = str(o["webhook_url"]).strip()
-        if not webhook_url and str(o["webhook_id"]).strip():
+        webhook_id = str(o["webhook_id"]).strip()
+        if not webhook_id and "/api/webhook/" in webhook_url:
+            webhook_id = webhook_url.split("/api/webhook/", 1)[1].strip("/")
+        headers: dict = {}
+        token = os.environ.get("SUPERVISOR_TOKEN", "")
+        if token and webhook_id:
+            # Inside HA, Core is not reachable on the LAN or gateway IP from
+            # an add-on container; the Supervisor proxy is the supported
+            # route (requires homeassistant_api: true in config.yaml).
+            webhook_url = "http://supervisor/core/api/webhook/" + webhook_id
+            headers = {"Authorization": "Bearer " + token}
+        elif not webhook_url and webhook_id:
             webhook_url = (
                 str(o["ha_base_url"]).rstrip("/")
                 + "/api/webhook/"
-                + str(o["webhook_id"]).strip()
+                + webhook_id
             )
         self.webhook_url = webhook_url
-        self.dispatcher = WebhookDispatcher(webhook_url, o["debounce_seconds"])
+        self.dispatcher = WebhookDispatcher(webhook_url, o["debounce_seconds"], headers)
         self._failures: dict[str, deque] = {}
         self._fail_lock = threading.Lock()
         self._passive_lock = threading.Lock()

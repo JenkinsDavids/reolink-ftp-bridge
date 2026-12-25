@@ -93,9 +93,11 @@ def sanitise_filename(name: str) -> str:
 class WebhookDispatcher:
     """Coalesces bursts of events, then POSTs one JSON webhook."""
 
-    def __init__(self, url: str, debounce_seconds: float, headers: dict | None = None):
+    def __init__(self, url: str, debounce_seconds: float, headers: dict | None = None,
+                 fallbacks: list | None = None):
         self.url = url
         self.headers = headers or {}
+        self.fallbacks = fallbacks or []  # list of (url, headers)
         self.debounce = max(0.0, float(debounce_seconds))
         self._lock = threading.Lock()
         self._pending: list[dict] = []
@@ -143,16 +145,23 @@ class WebhookDispatcher:
             "events": events,
         }
         body = json.dumps(payload).encode()
-        req = urllib.request.Request(
-            self.url, data=body, method="POST",
-            headers={"Content-Type": "application/json", **self.headers},
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                LOG.info("Webhook sent (%s x%d) -> HTTP %s",
-                         payload["event"], payload["count"], resp.status)
-        except Exception as exc:  # never let webhook failure kill FTP
-            LOG.error("Webhook POST failed: %s", exc)
+        last_exc = None
+        for url, extra in [(self.url, self.headers), *self.fallbacks]:
+            req = urllib.request.Request(
+                url, data=body, method="POST",
+                headers={"Content-Type": "application/json", **extra},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    LOG.info("Webhook sent (%s x%d) via %s -> HTTP %s",
+                             payload["event"], payload["count"],
+                             url.split("/api/webhook/")[0], resp.status)
+                    return
+            except Exception as exc:  # never let webhook failure kill FTP
+                last_exc = exc
+                LOG.warning("Webhook POST to %s failed: %s",
+                            url.split("/api/webhook/")[0], exc)
+        LOG.error("Webhook POST failed on all routes: %s", last_exc)
 
 
 class Bridge:
@@ -172,13 +181,31 @@ class Bridge:
         if not webhook_id and "/api/webhook/" in webhook_url:
             webhook_id = webhook_url.split("/api/webhook/", 1)[1].strip("/")
         headers: dict = {}
+        fallbacks: list = []
         token = os.environ.get("SUPERVISOR_TOKEN", "")
-        if token and webhook_id:
-            # Inside HA, Core is not reachable on the LAN or gateway IP from
-            # an add-on container; the Supervisor proxy is the supported
-            # route (requires homeassistant_api: true in config.yaml).
-            webhook_url = "http://supervisor/core/api/webhook/" + webhook_id
-            headers = {"Authorization": "Bearer " + token}
+        configured_url = webhook_url
+        if webhook_id:
+            # Inside HA, Core may not be reachable on the LAN or gateway IP
+            # from an add-on container. Try, in order: Supervisor proxy
+            # (needs homeassistant_api: true), Core container hostname,
+            # then whatever URL was configured.
+            routes = []
+            if token:
+                # Only inside HA (token injected by Supervisor) do the
+                # internal routes exist; outside, use the configured URL.
+                routes.append(("http://supervisor/core/api/webhook/" + webhook_id,
+                               {"Authorization": "Bearer " + token}))
+                routes.append(("http://homeassistant:8123/api/webhook/" + webhook_id, {}))
+            if configured_url:
+                routes.append((configured_url, {}))
+            if not routes:
+                routes.append((str(o["ha_base_url"]).rstrip("/")
+                               + "/api/webhook/" + webhook_id, {}))
+            webhook_url, headers = routes[0]
+            fallbacks = routes[1:]
+            LOG.info("Webhook routes: %s (supervisor token %s)",
+                     ", ".join(u.split("/api/webhook/")[0] for u, _ in routes),
+                     "present" if token else "ABSENT")
         elif not webhook_url and webhook_id:
             webhook_url = (
                 str(o["ha_base_url"]).rstrip("/")
@@ -186,7 +213,8 @@ class Bridge:
                 + webhook_id
             )
         self.webhook_url = webhook_url
-        self.dispatcher = WebhookDispatcher(webhook_url, o["debounce_seconds"], headers)
+        self.dispatcher = WebhookDispatcher(webhook_url, o["debounce_seconds"],
+                                            headers, fallbacks)
         self._failures: dict[str, deque] = {}
         self._fail_lock = threading.Lock()
         self._passive_lock = threading.Lock()

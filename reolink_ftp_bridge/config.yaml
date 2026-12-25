@@ -1,5 +1,5 @@
 name: Reolink FTP Bridge
-version: "0.1.0"
+version: "0.1.1"
 slug: reolink_ftp_bridge
 description: >-
   Turns Reolink battery-camera FTP uploads into Home Assistant webhook
@@ -55,7 +55,7 @@ schema:
   passive_port_min: port
   passive_port_max: port
   advertised_host: str?
-  webhook_url: url?
+  webhook_url: str?
   webhook_id: str?
   ha_base_url: url
   trigger_on: list(login|upload_start|upload_complete)

@@ -1,0 +1,63 @@
+# Example automations for Reolink FTP Bridge webhooks.
+# EXAMPLES ONLY — adapt entity IDs, webhook IDs and notify targets,
+# and test with a garden walk before relying on them.
+#
+# Create these in HA (Settings -> Automations -> Create -> Edit in YAML),
+# or paste into automations.yaml. The webhook_id you choose here is the
+# <your-id> in the add-on's webhook_url option. Pick a long random ID:
+# anyone who knows it can trigger the automation from your LAN.
+
+# 1) Garden lights after dark on any camera upload.
+- alias: "Garden camera FTP -> lights after dark (example)"
+  trigger:
+    - platform: webhook
+      webhook_id: "replace-with-long-random-id-1"
+      allowed_methods: [POST]
+      local_only: true
+  condition:
+    - condition: sun
+      after: sunset
+      before: sunrise
+  action:
+    - service: light.turn_on
+      target:
+        entity_id: light.your_garden_lights  # <-- your garden lights
+      data:
+        brightness_pct: 70
+    # Lights-off is left to your existing automation / a timer, so a
+    # stream of uploads keeps them on. Example:
+    # - delay: "00:05:00"
+    # - service: light.turn_off
+    #   target: { entity_id: light.your_garden_lights }
+  mode: restart
+
+# 2) Fox watch: notify on a pet-hinted upload after dark.
+#    If your camera's filenames turn out not to encode detection type,
+#    drop the hints condition and notify on any after-dark upload
+#    (with the cooldown below, cats and foxes alike).
+- alias: "Garden camera FTP -> fox watch (example)"
+  trigger:
+    - platform: webhook
+      webhook_id: "replace-with-long-random-id-1"
+      allowed_methods: [POST]
+      local_only: true
+  condition:
+    - condition: sun
+      after: sunset
+      before: sunrise
+    - condition: template
+      value_template: "{{ 'pet' in (trigger.json.hints | default([])) }}"
+  action:
+    - service: notify.mobile_app_your_phone  # <-- your notify target
+      data:
+        title: "Garden camera"
+        message: >-
+          Possible animal in the garden
+          ({{ trigger.json.count }} upload(s),
+          {{ trigger.json.filenames | join(', ') }}).
+    - delay: "00:30:00"
+  mode: single
+  # Cooldown: at most one run per 30 minutes.
+  # (mode: single + this delay holds the automation "running".)
+  # Move the delay before the notify if you prefer first-alert-wins
+  # semantics exactly as written here: notify, then ignore for 30 min.

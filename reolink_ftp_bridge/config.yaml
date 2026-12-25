@@ -1,0 +1,67 @@
+name: Reolink FTP Bridge
+version: "0.1.0"
+slug: reolink_ftp_bridge
+description: >-
+  Turns Reolink battery-camera FTP uploads into Home Assistant webhook
+  events, for cameras whose motion events never reach HA directly.
+url: https://github.com/JenkinsDavids/reolink-ftp-bridge
+arch:
+  - aarch64
+  - amd64
+startup: services
+boot: auto
+init: false
+panel_icon: mdi:cctv
+map:
+  - type: media
+    read_only: false
+ports:
+  2121/tcp: 2121
+  40000/tcp: 40000
+  40001/tcp: 40001
+  40002/tcp: 40002
+  40003/tcp: 40003
+  40004/tcp: 40004
+  40005/tcp: 40005
+  40006/tcp: 40006
+  40007/tcp: 40007
+  40008/tcp: 40008
+  40009/tcp: 40009
+  40010/tcp: 40010
+ports_description:
+  2121/tcp: FTP control connection (camera connects here)
+  40000/tcp: FTP passive data (1 of 11)
+options:
+  ftp_username: reolink
+  ftp_password: ""
+  ftp_port: 2121
+  passive_port_min: 40000
+  passive_port_max: 40010
+  advertised_host: ""
+  webhook_url: ""
+  webhook_id: ""
+  ha_base_url: http://172.30.32.1:8123
+  trigger_on: upload_start
+  debounce_seconds: 3
+  save_uploads: false
+  save_dir: /media/reolink-ftp-bridge
+  max_saved_files: 200
+  max_upload_mb: 50
+  log_level: info
+schema:
+  ftp_username: str
+  ftp_password: password
+  ftp_port: port
+  passive_port_min: port
+  passive_port_max: port
+  advertised_host: str?
+  webhook_url: url?
+  webhook_id: str?
+  ha_base_url: url
+  trigger_on: list(login|upload_start|upload_complete)
+  debounce_seconds: int(0,60)
+  save_uploads: bool
+  save_dir: str
+  max_saved_files: int(1,10000)
+  max_upload_mb: int(1,1024)
+  log_level: list(debug|info|warning|error)
